@@ -72,3 +72,15 @@ h3 small { text-transform: none; letter-spacing: 0; font-weight: 400; }
   .photo { box-shadow: 0 0 0 4px #ffc107; }
 }
 .reset { align-self: center; } /* flex column stretches buttons; keep click area on the text */
+.timer-actions { display: flex; justify-content: center; flex-wrap: wrap; gap: 8px; font-size: 14px; font-weight: 400; }
+.timer-actions button, .groups button, .add-group { min-height: 32px; }
+.group-form { flex-wrap: wrap; }
+.group-form label { flex-wrap: wrap; }
+.group-name { min-width: 0; max-width: 100%; font: inherit; }
+.group-help, .group-status { margin: 6px 0; color: var(--muted); }
+.groups { margin: 8px 0; padding-left: 24px; }
+.groups li { padding: 4px 0; }
+.groups span { margin-right: 8px; overflow-wrap: anywhere; }
+.groups button { margin-right: 4px; }
+.chips li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.chips select { max-width: 180px; min-height: 32px; font: inherit; }

@@ -20,6 +20,20 @@ const oSnd = $<HTMLInputElement>('.o-snd');
 const oTimer = $<HTMLInputElement>('.o-timer');
 const hms = [...document.querySelectorAll<HTMLInputElement>('.hms input')]; // HH, MM, SS
 const [timerBox, tLeft] = [$('.timer'), $('.t-left')];
+const tPause = $<HTMLButtonElement>('.t-pause');
+const groupList = $('.groups');
+const groupStatus = $('.group-status');
+const groupName = $<HTMLInputElement>('.group-name');
+const addGroup = $<HTMLButtonElement>('.add-group');
+let groupsBusy = false;
+const groups = ['Geral'];
+const membership = new Map<string, string>();
+const groupOf = (p: Participant) => membership.get(p.key) ?? 'Geral';
+const drawPool = () => {
+  const available = eligible(snap.participants, drawn, excluded);
+  const next = groups.find((group) => available.some((p) => groupOf(p) === group));
+  return available.filter((p) => groupOf(p) === next);
+};
 
 const tabId = Number(new URLSearchParams(location.search).get('tab'));
 let snap: Snapshot = { status: 'loading', source: 'none', participants: [] };
@@ -46,33 +60,57 @@ for (const el of hms) {
 
 let timerId: number | undefined;
 let silence: (() => void) | undefined;
+let timerTotal = 0;
+let remaining = 0;
+let deadline = 0;
+let paused = false;
+let lastSecond = -1;
 function stopTimer() {
   clearInterval(timerId);
   silence?.(); // a new draw also cuts a ringing alarm
   silence = undefined;
   timerBox.hidden = true;
 }
+function tickTimer() {
+  remaining = Math.max(0, deadline - Date.now());
+  const left = Math.ceil(remaining / 1000);
+  if (!remaining) clearInterval(timerId);
+  tPause.disabled = !remaining;
+  if (left === lastSecond) return;
+  lastSecond = left;
+  tLeft.textContent = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
+  timerBox.classList.toggle('low', left <= 5);
+  if (oSnd.checked) {
+    if (left > 0 && left <= 5) beep(1000, 30);
+    if (!left) silence = alarm();
+  }
+}
+function resumeTimer() {
+  paused = false;
+  tPause.textContent = 'Pausar';
+  deadline = Date.now() + remaining;
+  timerId = window.setInterval(tickTimer, 200);
+  tickTimer();
+}
 function startTimer(total: number) {
   stopTimer();
-  const end = Date.now() + total * 1000;
-  let last = -1;
+  timerTotal = total;
+  remaining = total * 1000;
+  lastSecond = -1;
   timerBox.hidden = false;
-  const step = () => {
-    const left = Math.max(0, Math.ceil((end - Date.now()) / 1000));
-    if (left === last) return;
-    last = left;
-    tLeft.textContent = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
-    timerBox.classList.toggle('low', left <= 5);
-    if (!oSnd.checked) return;
-    if (left > 0 && left <= 5) beep(1000, 30); // click
-    if (left === 0) {
-      silence = alarm();
-      clearInterval(timerId);
-    }
-  };
-  timerId = window.setInterval(step, 200);
-  step();
+  resumeTimer();
 }
+tPause.onclick = () => {
+  if (paused) resumeTimer();
+  else {
+    tickTimer();
+    if (!remaining) return;
+    clearInterval(timerId);
+    paused = true;
+    tPause.textContent = 'Continuar';
+  }
+};
+$('.t-reset').onclick = () => startTimer(timerTotal);
 $('.t-stop').onclick = stopTimer;
 
 chrome.storage.local.get(['excluded', 'timer']).then((r) => {
@@ -83,6 +121,54 @@ chrome.storage.local.get(['excluded', 'timer']).then((r) => {
 });
 const history: HistoryEntry[] = []; // in memory only, by design
 
+function renderGroups() {
+  groupsBusy = busy;
+  groupList.replaceChildren(...groups.map((group, index) => {
+    const row = document.createElement('li');
+    const name = document.createElement('span');
+    name.textContent = group;
+    row.append(name);
+    const action = (text: string, label: string, disabled: boolean, run: () => void) => {
+      const button = document.createElement('button');
+      button.textContent = text;
+      button.setAttribute('aria-label', `${label} ${group}`);
+      button.disabled = busy || disabled;
+      button.onclick = run;
+      row.append(button);
+    };
+    const move = (offset: number) => {
+      [groups[index], groups[index + offset]] = [groups[index + offset], groups[index]];
+      renderGroups();
+      render();
+    };
+    action('↑', 'Antecipar grupo', index === 0, () => move(-1));
+    action('↓', 'Adiar grupo', index === groups.length - 1, () => move(1));
+    action('Remover', 'Remover grupo', group === 'Geral', () => {
+      groups.splice(index, 1);
+      for (const [key, value] of membership) if (value === group) membership.delete(key);
+      renderGroups();
+      render();
+    });
+    return row;
+  }));
+}
+$('.group-form').onsubmit = (event) => {
+  event.preventDefault();
+  const name = groupName.value.trim();
+  if (busy || !name) return;
+  if (groups.includes(name)) {
+    groupName.setCustomValidity('Já existe um grupo com esse nome.');
+    groupName.reportValidity();
+    return;
+  }
+  groups.push(name);
+  groupName.value = '';
+  renderGroups();
+  render();
+};
+groupName.oninput = () => groupName.setCustomValidity('');
+renderGroups();
+
 function render() {
   const ready = !offline && snap.status === 'ready';
   status.textContent = offline
@@ -92,7 +178,12 @@ function render() {
         (snap.source === 'tiles' ? ' (só quem está visível na tela; abra "Pessoas" no Meet para a lista completa)' : '')
       : STATUS_MSG[snap.status];
   status.classList.toggle('err', offline || snap.status === 'unreadable');
-  const pool = ready ? eligible(snap.participants, drawn, excluded) : [];
+  const pool = ready ? drawPool() : [];
+  groupStatus.textContent = pool.length
+    ? `Grupo atual: ${groupOf(pool[0])} (${pool.length} restante(s))`
+    : 'Nenhum grupo com participantes disponíveis.';
+  groupName.disabled = addGroup.disabled = busy;
+  if (groupsBusy !== busy) renderGroups();
   go.disabled = busy || !pool.length;
   reset.disabled = busy;
   go.textContent = winner ? 'Sortear novamente' : 'Sortear participante';
@@ -105,7 +196,7 @@ function render() {
   } else note.hidden = true;
   // rebuild only on change: polling every second must not steal keyboard focus
   const state = (p: Participant) => (excluded.has(p.key) ? 2 : drawn.has(p.key) ? 1 : 0);
-  const key = snap.participants.map((p) => p.id + p.key + state(p)).join('|');
+  const key = JSON.stringify([groups, busy, snap.participants.map((p) => [p.id, p.key, p.name, state(p), groupOf(p)])]);
   if (key !== listsKey) {
     listsKey = key;
     for (const [i, ul] of [lPool, lDone, lOff].entries()) {
@@ -118,6 +209,7 @@ function render() {
             const cb = document.createElement('input');
             cb.type = 'checkbox';
             cb.checked = i !== 2;
+            cb.disabled = busy;
             cb.onchange = () => {
               if (cb.checked) excluded.delete(p.key);
               else excluded.add(p.key);
@@ -126,6 +218,20 @@ function render() {
             };
             label.append(cb, p.name + (p.isSelf ? ' (você)' : ''));
             li.append(label);
+            const select = document.createElement('select');
+            select.setAttribute('aria-label', `Grupo de ${p.name}`);
+            select.disabled = busy;
+            for (const group of groups) {
+              const option = document.createElement('option');
+              option.value = option.textContent = group;
+              select.append(option);
+            }
+            select.value = groupOf(p);
+            select.onchange = () => {
+              membership.set(p.key, select.value);
+              render();
+            };
+            li.append(select);
             return li;
           }),
       );
@@ -158,8 +264,8 @@ function showWinner(p: Participant) {
 }
 
 go.onclick = async () => {
-  const pool = eligible(snap.participants, drawn, excluded);
-  if (busy || !pool.length) return;
+  const pool = drawPool();
+  if (busy || offline || snap.status !== 'ready' || !pool.length) return;
   const chosen = pick(pool); // decided before any animation
   stopTimer();
   busy = true;

@@ -11,7 +11,14 @@
     <h1>🎲 Sorteio</h1>
     <p class="status" role="status"></p>
     <div class="stage" aria-live="polite">Pronto para sortear</div>
-    <p class="timer" hidden><span class="t-left"></span> <button class="link t-stop">parar</button></p>
+    <div class="timer" hidden>
+      <span class="t-left" role="timer" aria-label="Tempo restante"></span>
+      <div class="timer-actions">
+        <button class="t-pause">Pausar</button>
+        <button class="t-reset">Resetar timer</button>
+        <button class="t-stop">Parar</button>
+      </div>
+    </div>
     <p class="note" hidden></p>
     <button class="go">Sortear participante</button>
     <button class="reset link" title="Esquece quem já foi sorteado e limpa o resultado">Resetar sorteio</button>
@@ -24,6 +31,16 @@
         </span>
       </div>
     </fieldset>
+    <section aria-labelledby="groups-title">
+      <h3 id="groups-title">Ordem dos grupos</h3>
+      <p class="group-help">Cada sorteio usa o primeiro grupo com pessoas disponíveis. Sem repetição entre grupos.</p>
+      <form class="group-form row">
+        <label>Nome do grupo <input class="group-name" required maxlength="60"></label>
+        <button class="add-group" type="submit">Adicionar grupo</button>
+      </form>
+      <ol class="groups"></ol>
+      <p class="group-status" role="status"></p>
+    </section>
     <div><h3>Não sorteados <small>(desmarque para tirar do sorteio; fica lembrado nas próximas sessões)</small></h3><ul class="chips l-pool"></ul></div>
     <div><h3>Já sorteados</h3><ul class="chips l-done"></ul></div>
     <div><h3>Desmarcados</h3><ul class="chips l-off"></ul></div>
