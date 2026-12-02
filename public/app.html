@@ -33,7 +33,7 @@
     </fieldset>
     <section aria-labelledby="groups-title">
       <h3 id="groups-title">Ordem dos grupos</h3>
-      <p class="group-help">Cada sorteio usa o primeiro grupo com pessoas disponíveis. Sem repetição entre grupos.</p>
+      <p class="group-help">Cada sorteio usa o primeiro grupo com pessoas disponíveis. Desmarque uma pessoa para tirá-la do sorteio.</p>
       <form class="group-form row">
         <label>Nome do grupo <input class="group-name" required maxlength="60"></label>
         <button class="add-group" type="submit">Adicionar grupo</button>
@@ -41,9 +41,6 @@
       <ol class="groups"></ol>
       <p class="group-status" role="status"></p>
     </section>
-    <div><h3>Não sorteados <small>(desmarque para tirar do sorteio; fica lembrado nas próximas sessões)</small></h3><ul class="chips l-pool"></ul></div>
-    <div><h3>Já sorteados</h3><ul class="chips l-done"></ul></div>
-    <div><h3>Desmarcados</h3><ul class="chips l-off"></ul></div>
     <div class="histbox" hidden>
       <h3>Histórico <button class="link clear">limpar</button></h3>
       <ul class="hist"></ul>

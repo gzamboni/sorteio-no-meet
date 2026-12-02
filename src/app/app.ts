@@ -14,7 +14,6 @@ const OFFLINE_MSG =
 
 const $ = <T extends HTMLElement>(s: string) => document.querySelector<T>(s)!;
 const [status, stage, note, histBox, hist] = ['.status', '.stage', '.note', '.histbox', '.hist'].map((s) => $(s));
-const [lPool, lDone, lOff] = ['.l-pool', '.l-done', '.l-off'].map((s) => $(s));
 const [go, reset] = [$<HTMLButtonElement>('.go'), $<HTMLButtonElement>('.reset')];
 const oSnd = $<HTMLInputElement>('.o-snd');
 const oTimer = $<HTMLInputElement>('.o-timer');
@@ -25,7 +24,6 @@ const groupList = $('.groups');
 const groupStatus = $('.group-status');
 const groupName = $<HTMLInputElement>('.group-name');
 const addGroup = $<HTMLButtonElement>('.add-group');
-let groupsBusy = false;
 const groups = ['Geral'];
 const membership = new Map<string, string>();
 const groupOf = (p: Participant) => membership.get(p.key) ?? 'Geral';
@@ -122,23 +120,26 @@ chrome.storage.local.get(['excluded', 'timer']).then((r) => {
 const history: HistoryEntry[] = []; // in memory only, by design
 
 function renderGroups() {
-  groupsBusy = busy;
   groupList.replaceChildren(...groups.map((group, index) => {
     const row = document.createElement('li');
-    const name = document.createElement('span');
-    name.textContent = group;
-    row.append(name);
+    row.className = 'draw-group';
+    row.dataset.group = group;
+    const header = document.createElement('div');
+    header.className = 'group-header';
+    const name = document.createElement('h4');
+    name.textContent = `${index + 1}. ${group}`;
+    header.append(name);
+    row.append(header);
     const action = (text: string, label: string, disabled: boolean, run: () => void) => {
       const button = document.createElement('button');
       button.textContent = text;
       button.setAttribute('aria-label', `${label} ${group}`);
       button.disabled = busy || disabled;
       button.onclick = run;
-      row.append(button);
+      header.append(button);
     };
     const move = (offset: number) => {
       [groups[index], groups[index + offset]] = [groups[index + offset], groups[index]];
-      renderGroups();
       render();
     };
     action('↑', 'Antecipar grupo', index === 0, () => move(-1));
@@ -146,9 +147,71 @@ function renderGroups() {
     action('Remover', 'Remover grupo', group === 'Geral', () => {
       groups.splice(index, 1);
       for (const [key, value] of membership) if (value === group) membership.delete(key);
-      renderGroups();
       render();
     });
+    const members = snap.participants.filter((p) => groupOf(p) === group);
+    for (const [i, title] of ['Não sorteados', 'Já sorteados', 'Desmarcados'].entries()) {
+      const people = members.filter((p) => (excluded.has(p.key) ? 2 : drawn.has(p.key) ? 1 : 0) === i);
+      const heading = document.createElement('h5');
+      heading.textContent = `${title} (${people.length})`;
+      const list = document.createElement('ul');
+      list.className = `chips ${['l-pool', 'l-done', 'l-off'][i]}`;
+      for (const p of people) {
+        const item = document.createElement('li');
+        const label = document.createElement('label');
+        const checkbox = document.createElement('input');
+        checkbox.type = 'checkbox';
+        checkbox.checked = i !== 2;
+        checkbox.disabled = busy;
+        checkbox.onchange = () => {
+          if (checkbox.checked) excluded.delete(p.key);
+          else excluded.add(p.key);
+          saveExcluded();
+          render();
+        };
+        label.append(checkbox, p.name + (p.isSelf ? ' (você)' : ''));
+        item.append(label);
+        list.append(item);
+      }
+      row.append(heading, list);
+    }
+    const others = snap.participants.filter((p) => groupOf(p) !== group);
+    if (others.length) {
+      const details = document.createElement('details');
+      const summary = document.createElement('summary');
+      summary.textContent = 'Adicionar participantes';
+      const form = document.createElement('form');
+      form.className = 'transfer-form';
+      const options = document.createElement('div');
+      options.className = 'transfer-options';
+      for (const p of others) {
+        const label = document.createElement('label');
+        const checkbox = document.createElement('input');
+        checkbox.type = 'checkbox';
+        checkbox.value = p.key;
+        checkbox.disabled = busy;
+        label.append(checkbox, p.name);
+        options.append(label);
+      }
+      const move = document.createElement('button');
+      move.type = 'submit';
+      move.textContent = 'Mover selecionados';
+      move.disabled = true;
+      options.onchange = () => {
+        move.disabled = busy || !options.querySelector('input:checked');
+      };
+      form.onsubmit = (event) => {
+        event.preventDefault();
+        if (busy) return;
+        for (const checkbox of options.querySelectorAll<HTMLInputElement>('input:checked')) {
+          membership.set(checkbox.value, group);
+        }
+        render();
+      };
+      form.append(options, move);
+      details.append(summary, form);
+      row.append(details);
+    }
     return row;
   }));
 }
@@ -163,11 +226,9 @@ $('.group-form').onsubmit = (event) => {
   }
   groups.push(name);
   groupName.value = '';
-  renderGroups();
   render();
 };
 groupName.oninput = () => groupName.setCustomValidity('');
-renderGroups();
 
 function render() {
   const ready = !offline && snap.status === 'ready';
@@ -183,7 +244,6 @@ function render() {
     ? `Grupo atual: ${groupOf(pool[0])} (${pool.length} restante(s))`
     : 'Nenhum grupo com participantes disponíveis.';
   groupName.disabled = addGroup.disabled = busy;
-  if (groupsBusy !== busy) renderGroups();
   go.disabled = busy || !pool.length;
   reset.disabled = busy;
   go.textContent = winner ? 'Sortear novamente' : 'Sortear participante';
@@ -199,43 +259,7 @@ function render() {
   const key = JSON.stringify([groups, busy, snap.participants.map((p) => [p.id, p.key, p.name, state(p), groupOf(p)])]);
   if (key !== listsKey) {
     listsKey = key;
-    for (const [i, ul] of [lPool, lDone, lOff].entries()) {
-      ul.replaceChildren(
-        ...snap.participants
-          .filter((p) => state(p) === i)
-          .map((p) => {
-            const li = document.createElement('li');
-            const label = document.createElement('label');
-            const cb = document.createElement('input');
-            cb.type = 'checkbox';
-            cb.checked = i !== 2;
-            cb.disabled = busy;
-            cb.onchange = () => {
-              if (cb.checked) excluded.delete(p.key);
-              else excluded.add(p.key);
-              saveExcluded();
-              render();
-            };
-            label.append(cb, p.name + (p.isSelf ? ' (você)' : ''));
-            li.append(label);
-            const select = document.createElement('select');
-            select.setAttribute('aria-label', `Grupo de ${p.name}`);
-            select.disabled = busy;
-            for (const group of groups) {
-              const option = document.createElement('option');
-              option.value = option.textContent = group;
-              select.append(option);
-            }
-            select.value = groupOf(p);
-            select.onchange = () => {
-              membership.set(p.key, select.value);
-              render();
-            };
-            li.append(select);
-            return li;
-          }),
-      );
-    }
+    renderGroups();
   }
   histBox.hidden = !history.length;
   hist.replaceChildren(

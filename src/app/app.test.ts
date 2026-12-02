@@ -22,9 +22,11 @@ function addGroup(name: string) {
   el('.group-form').dispatchEvent(new Event('submit', { cancelable: true }));
 }
 function assign(name: string, group: string) {
-  const select = el<HTMLSelectElement>(`select[aria-label="Grupo de ${name}"]`);
-  select.value = group;
-  select.dispatchEvent(new Event('change'));
+  const card = el(`[data-group="${group}"]`);
+  const checkbox = card.querySelector<HTMLInputElement>(`.transfer-options input[value="${name}"]`)!;
+  checkbox.checked = true;
+  checkbox.dispatchEvent(new Event('change', { bubbles: true }));
+  card.querySelector<HTMLButtonElement>('.transfer-form button')!.click();
 }
 
 beforeEach(async () => {
@@ -98,16 +100,16 @@ describe('ordered draw groups', () => {
     await draw();
     expect(el('.stage').textContent).toContain('Ana');
     expect(el('.group-status').textContent).toContain('Segundo');
-    const checkbox = el<HTMLInputElement>('.l-pool input[type=checkbox]');
+    const checkbox = el<HTMLInputElement>('[data-group="Segundo"] .l-pool input[type=checkbox]');
     checkbox.checked = false;
     checkbox.dispatchEvent(new Event('change'));
     await draw();
     expect(el('.stage').textContent).toContain('Caio');
     expect(el<HTMLButtonElement>('.go').disabled).toBe(true);
     el('.reset').click();
-    expect(el<HTMLSelectElement>('select[aria-label="Grupo de Caio"]').value).toBe('Terceiro');
+    expect(el('[data-group="Terceiro"] .l-pool').textContent).toContain('Caio');
     expect(el('.group-status').textContent).toContain('Geral');
-    expect(el('.l-off').textContent).toContain('Bia');
+    expect(el('[data-group="Segundo"] .l-off').textContent).toContain('Bia');
   });
 
   it('keeps multiple people in the current group before advancing', async () => {
@@ -129,11 +131,32 @@ describe('ordered draw groups', () => {
     await draw();
     expect(el('.stage').textContent).toContain('Bia');
     el<HTMLButtonElement>('button[aria-label="Remover grupo Primeiro"]').click();
-    expect(el<HTMLSelectElement>('select[aria-label="Grupo de Bia"]').value).toBe('Geral');
+    expect(el('[data-group="Geral"] .l-done').textContent).toContain('Bia');
     expect(el('.l-done').textContent).toContain('Bia');
     participants = participants.map((p) => p.name === 'Bia' ? { ...p, id: 'rejoined' } : p);
     await vi.advanceTimersByTimeAsync(1000);
     expect(el('.l-done').textContent).toContain('Bia');
     expect(el('.l-pool').textContent).not.toContain('Bia');
+  });
+
+  it('moves people in bulk into group cards and preserves pending choices during polling', async () => {
+    addGroup('Equipe');
+    const card = el('[data-group="Equipe"]');
+    const details = card.querySelector('details')!;
+    details.open = true;
+    const checkboxes = card.querySelectorAll<HTMLInputElement>('.transfer-options input');
+    for (const checkbox of checkboxes) {
+      checkbox.checked = checkbox.value !== 'Caio';
+      checkbox.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(el('[data-group="Equipe"] details')).toBe(details);
+    expect(details.open).toBe(true);
+    card.querySelector<HTMLButtonElement>('.transfer-form button')!.click();
+    expect(el('[data-group="Equipe"] .l-pool').textContent).toBe('AnaBia');
+    expect(el('[data-group="Geral"] .l-pool').textContent).toBe('Caio');
+    await draw();
+    expect(el('[data-group="Geral"] .l-done').textContent).toContain('Caio');
+    expect(el('.group-status').textContent).toContain('Equipe');
   });
 });
