@@ -89,3 +89,5 @@ h3 small { text-transform: none; letter-spacing: 0; font-weight: 400; }
 .transfer-form { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
 .transfer-options { display: flex; flex-direction: column; max-height: 160px; overflow-y: auto; width: 100%; }
 .transfer-options label { min-height: 32px; overflow-wrap: anywhere; }
+.chips li { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.storage-status { margin: 0; color: var(--err); }

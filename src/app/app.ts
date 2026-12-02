@@ -24,8 +24,18 @@ const groupList = $('.groups');
 const groupStatus = $('.group-status');
 const groupName = $<HTMLInputElement>('.group-name');
 const addGroup = $<HTMLButtonElement>('.add-group');
+const storageStatus = $('.storage-status');
+let settingsLoaded = false;
 const groups = ['Geral'];
 const membership = new Map<string, string>();
+async function saveGroups() {
+  try {
+    await chrome.storage.local.set({ drawGroups: { order: [...groups], assignments: [...membership] } });
+    storageStatus.textContent = '';
+  } catch {
+    storageStatus.textContent = 'Não foi possível salvar os grupos. A distribuição atual pode ser perdida ao fechar a janela.';
+  }
+}
 const groupOf = (p: Participant) => membership.get(p.key) ?? 'Geral';
 const drawPool = () => {
   const available = eligible(snap.participants, drawn, excluded);
@@ -111,15 +121,31 @@ tPause.onclick = () => {
 $('.t-reset').onclick = () => startTimer(timerTotal);
 $('.t-stop').onclick = stopTimer;
 
-chrome.storage.local.get(['excluded', 'timer']).then((r) => {
+chrome.storage.local.get(['excluded', 'timer', 'drawGroups']).then((r) => {
+  if (r.drawGroups !== undefined) {
+    const { order, assignments } = r.drawGroups;
+    if (
+      !Array.isArray(order) || !order.includes('Geral') || new Set(order).size !== order.length ||
+      !order.every((name: unknown) => typeof name === 'string' && name.trim().length > 0 && name.length <= 60) ||
+      !Array.isArray(assignments) || !assignments.every((entry: unknown) =>
+        Array.isArray(entry) && entry.length === 2 && typeof entry[0] === 'string' && order.includes(entry[1]))
+    ) throw new Error('Invalid saved draw groups');
+    groups.splice(0, groups.length, ...order);
+    for (const [key, group] of assignments) membership.set(key, group);
+  }
   for (const k of r.excluded ?? []) excluded.add(k);
   oTimer.checked = !!r.timer?.on;
   setSecs(r.timer?.secs ?? 60);
+  settingsLoaded = true;
+  render();
+}).catch(() => {
+  storageStatus.textContent = 'Não foi possível carregar as configurações salvas. Feche e reabra esta janela antes de editar os grupos.';
   render();
 });
 const history: HistoryEntry[] = []; // in memory only, by design
 
 function renderGroups() {
+  const locked = busy || !settingsLoaded;
   groupList.replaceChildren(...groups.map((group, index) => {
     const row = document.createElement('li');
     row.className = 'draw-group';
@@ -134,12 +160,13 @@ function renderGroups() {
       const button = document.createElement('button');
       button.textContent = text;
       button.setAttribute('aria-label', `${label} ${group}`);
-      button.disabled = busy || disabled;
+      button.disabled = locked || disabled;
       button.onclick = run;
       header.append(button);
     };
     const move = (offset: number) => {
       [groups[index], groups[index + offset]] = [groups[index + offset], groups[index]];
+      void saveGroups();
       render();
     };
     action('↑', 'Antecipar grupo', index === 0, () => move(-1));
@@ -147,6 +174,7 @@ function renderGroups() {
     action('Remover', 'Remover grupo', group === 'Geral', () => {
       groups.splice(index, 1);
       for (const [key, value] of membership) if (value === group) membership.delete(key);
+      void saveGroups();
       render();
     });
     const members = snap.participants.filter((p) => groupOf(p) === group);
@@ -162,7 +190,7 @@ function renderGroups() {
         const checkbox = document.createElement('input');
         checkbox.type = 'checkbox';
         checkbox.checked = i !== 2;
-        checkbox.disabled = busy;
+        checkbox.disabled = locked;
         checkbox.onchange = () => {
           if (checkbox.checked) excluded.delete(p.key);
           else excluded.add(p.key);
@@ -171,6 +199,19 @@ function renderGroups() {
         };
         label.append(checkbox, p.name + (p.isSelf ? ' (você)' : ''));
         item.append(label);
+        if (drawn.has(p.key)) {
+          const reinclude = document.createElement('button');
+          reinclude.className = 'reinclude';
+          reinclude.textContent = 'Reincluir no sorteio';
+          reinclude.setAttribute('aria-label', `Reincluir ${p.name} no sorteio`);
+          reinclude.disabled = locked;
+          reinclude.onclick = () => {
+            drawn.delete(p.key);
+            if (excluded.delete(p.key)) saveExcluded();
+            render();
+          };
+          item.append(reinclude);
+        }
         list.append(item);
       }
       row.append(heading, list);
@@ -189,7 +230,7 @@ function renderGroups() {
         const checkbox = document.createElement('input');
         checkbox.type = 'checkbox';
         checkbox.value = p.key;
-        checkbox.disabled = busy;
+        checkbox.disabled = locked;
         label.append(checkbox, p.name);
         options.append(label);
       }
@@ -198,14 +239,15 @@ function renderGroups() {
       move.textContent = 'Mover selecionados';
       move.disabled = true;
       options.onchange = () => {
-        move.disabled = busy || !options.querySelector('input:checked');
+        move.disabled = locked || !options.querySelector('input:checked');
       };
       form.onsubmit = (event) => {
         event.preventDefault();
-        if (busy) return;
+        if (locked) return;
         for (const checkbox of options.querySelectorAll<HTMLInputElement>('input:checked')) {
           membership.set(checkbox.value, group);
         }
+        void saveGroups();
         render();
       };
       form.append(options, move);
@@ -218,21 +260,22 @@ function renderGroups() {
 $('.group-form').onsubmit = (event) => {
   event.preventDefault();
   const name = groupName.value.trim();
-  if (busy || !name) return;
+  if (busy || !settingsLoaded || !name) return;
   if (groups.includes(name)) {
     groupName.setCustomValidity('Já existe um grupo com esse nome.');
     groupName.reportValidity();
     return;
   }
   groups.push(name);
+  void saveGroups();
   groupName.value = '';
   render();
 };
 groupName.oninput = () => groupName.setCustomValidity('');
 
 function render() {
-  const ready = !offline && snap.status === 'ready';
-  status.textContent = offline
+  const ready = settingsLoaded && !offline && snap.status === 'ready';
+  status.textContent = !settingsLoaded ? 'Carregando configurações…' : offline
     ? OFFLINE_MSG
     : ready
       ? `${snap.participants.length} participante(s) identificado(s)` +
@@ -243,9 +286,9 @@ function render() {
   groupStatus.textContent = pool.length
     ? `Grupo atual: ${groupOf(pool[0])} (${pool.length} restante(s))`
     : 'Nenhum grupo com participantes disponíveis.';
-  groupName.disabled = addGroup.disabled = busy;
+  groupName.disabled = addGroup.disabled = busy || !settingsLoaded;
   go.disabled = busy || !pool.length;
-  reset.disabled = busy;
+  reset.disabled = busy || !settingsLoaded;
   go.textContent = winner ? 'Sortear novamente' : 'Sortear participante';
   if (ready && !pool.length && !busy) {
     note.textContent = 'Ninguém sobrando para sortear. Resete o sorteio ou remarque alguém.';
@@ -256,7 +299,7 @@ function render() {
   } else note.hidden = true;
   // rebuild only on change: polling every second must not steal keyboard focus
   const state = (p: Participant) => (excluded.has(p.key) ? 2 : drawn.has(p.key) ? 1 : 0);
-  const key = JSON.stringify([groups, busy, snap.participants.map((p) => [p.id, p.key, p.name, state(p), groupOf(p)])]);
+  const key = JSON.stringify([groups, busy, settingsLoaded, snap.participants.map((p) => [p.id, p.key, p.name, state(p), groupOf(p)])]);
   if (key !== listsKey) {
     listsKey = key;
     renderGroups();
@@ -289,7 +332,7 @@ function showWinner(p: Participant) {
 
 go.onclick = async () => {
   const pool = drawPool();
-  if (busy || offline || snap.status !== 'ready' || !pool.length) return;
+  if (busy || !settingsLoaded || offline || snap.status !== 'ready' || !pool.length) return;
   const chosen = pick(pool); // decided before any animation
   stopTimer();
   busy = true;

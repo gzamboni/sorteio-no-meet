@@ -13,6 +13,11 @@ import { alarm, spin } from '../lib/animation';
 
 const el = <T extends HTMLElement = HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
 let participants: Participant[];
+let saved: Record<string, unknown>;
+const storage = {
+  get: vi.fn<() => Promise<Record<string, unknown>>>(),
+  set: vi.fn<(data: Record<string, unknown>) => Promise<void>>(),
+};
 async function draw() {
   el<HTMLButtonElement>('.go').click();
   await Promise.resolve();
@@ -29,21 +34,31 @@ function assign(name: string, group: string) {
   card.querySelector<HTMLButtonElement>('.transfer-form button')!.click();
 }
 
-beforeEach(async () => {
+async function openApp() {
+  vi.clearAllTimers();
   vi.resetModules();
-  vi.clearAllMocks();
-  vi.useFakeTimers();
   const template = document.createElement('template');
   template.innerHTML = html;
   document.body.replaceChildren(template.content.querySelector('main')!.cloneNode(true));
+  // Reopening must rerun the app's DOM bindings and stored-settings initialization.
+  await import('./app');
+}
+
+beforeEach(async () => {
+  vi.clearAllMocks();
+  vi.useFakeTimers();
+  saved = { timer: { on: true, secs: 10 } };
+  storage.get.mockReset().mockImplementation(async () => structuredClone(saved));
+  storage.set.mockReset().mockImplementation(async (data) => {
+    Object.assign(saved, structuredClone(data));
+  });
   participants = ['Ana', 'Bia', 'Caio'].map((name) => ({ id: name, name, key: name, isSelf: false, avatar: '' }));
   vi.stubGlobal('chrome', {
-    storage: { local: { get: async () => ({ timer: { on: true, secs: 10 } }), set: vi.fn() } },
+    storage: { local: storage },
     tabs: { sendMessage: async () => ({ status: 'ready', source: 'people', participants }) },
   });
   vi.stubGlobal('confirm', () => true);
-  // The app binds DOM and Chrome APIs at module load; each scenario needs fresh bindings.
-  await import('./app');
+  await openApp();
 });
 afterEach(() => {
   vi.clearAllTimers();
@@ -158,5 +173,82 @@ describe('ordered draw groups', () => {
     await draw();
     expect(el('[data-group="Geral"] .l-done').textContent).toContain('Caio');
     expect(el('.group-status').textContent).toContain('Equipe');
+  });
+});
+
+describe('saved group distribution', () => {
+  it('restores order and assignments in another meeting, including people absent in between', async () => {
+    addGroup('Equipe');
+    assign('Ana', 'Equipe');
+    assign('Bia', 'Equipe');
+    el<HTMLButtonElement>('button[aria-label="Antecipar grupo Equipe"]').click();
+    await draw();
+    participants = participants.filter((p) => p.name !== 'Bia').map((p) => ({ ...p, id: `new-${p.id}` }));
+    await openApp();
+    expect(el('.draw-group').dataset.group).toBe('Equipe');
+    expect(el('[data-group="Equipe"] .l-pool').textContent).toBe('Ana');
+    expect(el('[data-group="Equipe"] .l-done').textContent).toBe('');
+    addGroup('Visitantes');
+    participants.push({ id: 'returning-bia', key: 'Bia', name: 'Bia', isSelf: false, avatar: '' });
+    await openApp();
+    expect(el('[data-group="Equipe"] .l-pool').textContent).toBe('AnaBia');
+    expect(el('[data-group="Geral"] .l-pool').textContent).toBe('Caio');
+    el<HTMLButtonElement>('button[aria-label="Remover grupo Equipe"]').click();
+    await openApp();
+    expect(document.querySelector('[data-group="Equipe"]')).toBeNull();
+    expect(el('[data-group="Geral"] .l-pool').textContent).toBe('AnaCaioBia');
+  });
+
+  it('blocks edits while saved settings are still loading', async () => {
+    addGroup('Equipe');
+    assign('Ana', 'Equipe');
+    let resolve!: (data: Record<string, unknown>) => void;
+    storage.get.mockImplementationOnce(() => new Promise((done) => { resolve = done; }));
+    await openApp();
+    expect(el<HTMLButtonElement>('.add-group').disabled).toBe(true);
+    expect(el<HTMLButtonElement>('.go').disabled).toBe(true);
+    resolve(structuredClone(saved));
+    await Promise.resolve();
+    expect(el('[data-group="Equipe"] .l-pool').textContent).toBe('Ana');
+    expect(el<HTMLButtonElement>('.add-group').disabled).toBe(false);
+  });
+
+  it('reports failed writes instead of claiming groups were saved', async () => {
+    storage.set.mockRejectedValueOnce(new Error('Storage unavailable'));
+    addGroup('Equipe');
+    await Promise.resolve();
+    expect(el('.storage-status').textContent).toContain('Não foi possível salvar');
+  });
+});
+
+describe('individual re-entry', () => {
+  it('returns only the chosen person to their group without clearing history or other winners', async () => {
+    addGroup('Depois');
+    assign('Caio', 'Depois');
+    await draw();
+    await draw();
+    const firstWinner = el('.l-done input').parentElement!.textContent!;
+    el<HTMLButtonElement>('.l-done .reinclude').click();
+    expect(el('[data-group="Geral"] .l-pool').textContent).toBe(firstWinner);
+    expect(el('[data-group="Geral"] .l-done').querySelectorAll('li')).toHaveLength(1);
+    expect(el('.hist').querySelectorAll('li')).toHaveLength(2);
+    expect(el('.group-status').textContent).toContain('Geral');
+    await draw();
+    expect(el('.stage').textContent).toContain(firstWinner);
+    expect(el('.hist').querySelectorAll('li')).toHaveLength(3);
+    expect(el('.group-status').textContent).toContain('Depois');
+  });
+
+  it('also clears manual exclusion when returning an excluded winner', async () => {
+    await draw();
+    const name = el('.l-done input').parentElement!.textContent!;
+    const checkbox = el<HTMLInputElement>('.l-done input');
+    checkbox.checked = false;
+    checkbox.dispatchEvent(new Event('change'));
+    el<HTMLButtonElement>('.l-off .reinclude').click();
+    expect(el('.l-off').textContent).toBe('');
+    expect(el('.l-pool').textContent).toContain(name);
+    await openApp();
+    expect(el('.l-off').textContent).toBe('');
   });
 });

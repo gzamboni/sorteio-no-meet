@@ -15,12 +15,12 @@ Abas do Meet já abertas precisam ser recarregadas uma vez.
 ## Uso
 
 1. Entre numa reunião e clique no ícone da extensão na barra do Chrome. Abre uma **janela própria** (fora da aba do Meet), que você move para onde não cubra as câmeras. Clicar de novo foca a janela já aberta.
-2. **Sortear participante**. Cada pessoa é sorteada uma vez só (identificada pelo nome, então sair e voltar não a reabilita). Dentro de cada grupo há três listas: **Não sorteados**, **Já sorteados** e **Desmarcados** (desmarque para tirar do sorteio). Efeitos sonoros: off por padrão. **Resetar sorteio** devolve todos os sorteados para a primeira lista.
+2. **Sortear participante**. Cada pessoa é sorteada uma vez só (identificada pelo nome, então sair e voltar não a reabilita). Dentro de cada grupo há três listas: **Não sorteados**, **Já sorteados** e **Desmarcados** (desmarque para tirar do sorteio). **Reincluir no sorteio**, ao lado de uma pessoa já sorteada, devolve só ela ao grupo original, sem apagar o histórico nem liberar os demais. Se ela também estiver desmarcada, a reinclusão volta a marcá-la. Efeitos sonoros: off por padrão. **Resetar sorteio** devolve todos os sorteados para a primeira lista.
 3. Histórico da sessão fica só em memória (some ao fechar a janela). Botão "limpar" apaga.
 4. **Timer após sortear** inicia a contagem do sorteado. **Pausar/Continuar** preserva o tempo restante; **Resetar timer** reinicia a duração usada naquele sorteio, inclusive se estiver pausado ou encerrado; **Parar** oculta a contagem e silencia o alarme. Um novo sorteio inicia um novo timer com a duração configurada.
 5. Em **Ordem dos grupos**, cada grupo mostra seus próprios participantes. Todos começam em **Geral**. Crie um grupo e abra **Adicionar participantes** dentro dele; marque as pessoas e clique em **Mover selecionados**. Use ↑/↓ para definir a ordem: cada clique sorteia no primeiro grupo que ainda tenha pessoas presentes, marcadas e não sorteadas. Grupos vazios são pulados automaticamente; ninguém se repete ao trocar de grupo. Remover um grupo devolve seus integrantes para **Geral**.
 
-Grupos e atribuições duram enquanto a janela estiver aberta. **Resetar sorteio** preserva os grupos, suas atribuições e os desmarcados. Quem entrar depois começa em **Geral**; se um grupo anterior voltar a ter pessoas elegíveis, ele volta a ter prioridade. O avanço entre grupos não dispara sorteios sozinho: use **Sortear novamente**, mantendo o controle do tempo de fala.
+Grupos, ordem e atribuições são salvos em `chrome.storage.local` e reaplicados em outras reuniões neste mesmo perfil do navegador. Pessoas ausentes mantêm sua atribuição para quando voltarem; pessoas novas começam em **Geral**. A identificação usa o nome: mudar o nome perde a associação automática, e pessoas com o mesmo nome não são distinguidas. Sorteados e histórico continuam só na sessão. **Resetar sorteio** preserva os grupos, suas atribuições e os desmarcados. Se um grupo anterior voltar a ter pessoas elegíveis (inclusive por reinclusão), ele volta a ter prioridade. O avanço entre grupos não dispara sorteios sozinho: use **Sortear novamente**, mantendo o controle do tempo de fala.
 
 A janela está ligada à aba em que você clicou. Se recarregar essa aba, feche e reabra a janela.
 
@@ -35,7 +35,7 @@ Estrutura: `src/background.ts` (ícone → abre janela) · `src/app/` (UI da jan
 | Item | Motivo |
 |---|---|
 | content script em `https://meet.google.com/*` | ler os participantes da página |
-| `permissions: ["storage"]` | lembra quem foi desmarcado entre sessões (`storage.local`); a janela fala com a aba via `tabs.sendMessage`, sem `tabs`/`activeTab` |
+| `permissions: ["storage"]` | lembra grupos, ordem, distribuição por nome, timer e desmarcados entre reuniões (`storage.local`); a janela fala com a aba via `tabs.sendMessage`, sem `tabs`/`activeTab` |
 | service worker | só abre/foca a janela ao clicar no ícone; sem estado, pode ser suspenso |
 
 ## Como a identificação de participantes funciona
